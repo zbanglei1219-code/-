@@ -2,6 +2,7 @@ name: Check Cookie
 
 on:
   schedule:
+    # Weekly trigger; schedule_gate limits actual checks to every three weeks.
     - cron: '17 14 * * 0'
   workflow_dispatch:
 
@@ -9,7 +10,29 @@ permissions:
   contents: read
 
 jobs:
+  schedule_gate:
+    runs-on: ubuntu-latest
+    outputs:
+      should_check: ${{ steps.interval.outputs.should_check }}
+    steps:
+      - name: Allow manual runs or every third Sunday
+        id: interval
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          # Anchor: 2026-11-29 (Sunday, UTC). Run once every 21 days.
+          anchor=$(date -u -d '2026-11-29' +%s)
+          today=$(date -u -d "$(date -u +%F)" +%s)
+          days=$(( (today - anchor) / 86400 ))
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] || { [ "$days" -ge 0 ] && [ $(( (days / 7) % 3 )) -eq 0 ]; }; then
+            echo "should_check=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_check=false" >> "$GITHUB_OUTPUT"
+          fi
+
   check:
+    needs: schedule_gate
+    if: needs.schedule_gate.outputs.should_check == 'true'
     runs-on: ubuntu-latest
 
     steps:
