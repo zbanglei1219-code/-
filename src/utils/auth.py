@@ -4,7 +4,7 @@ from ..utils.logger import Logger
 
 try:
     from pyncm.apis.login import LoginViaCellphone
-    from pyncm import GetCurrentSession, DumpSessionAsString
+    from pyncm import GetCurrentSession
     PYNCM_AVAILABLE = True
 except ImportError:
     PYNCM_AVAILABLE = False
@@ -35,7 +35,7 @@ class AuthService:
             (成功状态, Cookie字典)
         """
         try:
-            self.logger.info(f"尝试使用 pyncm 登录账号: {phone[:3]}****{phone[-4:]}")
+            self.logger.info("尝试使用 pyncm 登录账号")
             
             # 确定使用哪种密码
             if md5_password:
@@ -53,8 +53,7 @@ class AuthService:
             
             # 检查登录结果
             if result.get("code") != 200:
-                error_msg = result.get("message", "未知错误")
-                self.logger.error(f"登录失败: {error_msg}")
+                self.logger.error(f"登录失败，接口 code: {result.get('code')}")
                 return False, None
             
             # 获取当前会话
@@ -79,14 +78,9 @@ class AuthService:
             }
             
             self.logger.info("登录成功并获取Cookie")
-            self.logger.debug(f"成功获取MUSIC_U: {music_u_cookie[:10]}... 和 __csrf: {csrf_cookie}")
-            
-            # 记录会话信息（可选，用于调试）
-            session_string = DumpSessionAsString(session)
-            self.logger.debug(f"会话信息: {session_string[:50]}...")
             
             return True, cookie_dict
             
         except Exception as e:
-            self.logger.error(f"pyncm 登录过程发生异常: {str(e)}")
+            self.logger.error(f"pyncm 登录过程发生异常: {type(e).__name__}")
             return False, None
