@@ -1,138 +1,90 @@
+import logging
 import os
 import sys
-import json
-
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import requests
 
-from src.utils.config import Config
+from src.utils.auth import AuthService
+from src.utils.github import GitHubService
 from src.utils.logger import Logger
 from src.utils.notification import NotificationService
 
 
-def get_value(config, env_name, config_name=None):
-    value = os.environ.get(env_name)
-
-    if value:
-        return value
-
-    if config_name:
-        return config.get(config_name)
-
-    return None
+class NotificationConfig:
+    def get(self, key, default=None):
+        return os.getenv(key.upper()) or default
 
 
-def check_netease_cookie_valid(logger, music_u, csrf):
-    if not music_u:
-        logger.error("缺少 MUSIC_U")
-        return False, "缺少 MUSIC_U"
-
-    if not csrf:
-        logger.error("缺少 CSRF")
-        return False, "缺少 CSRF"
-
-    cookies = {
-        "MUSIC_U": music_u,
-        "__csrf": csrf,
-    }
-
-    headers = {
-        "User-Agent": (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) "
-            "Chrome/124.0.0.0 Safari/537.36"
-        ),
-        "Referer": "https://music.163.com/",
-        "Accept": "application/json, text/plain, */*",
-    }
-
-    try:
-        response = requests.get(
-            "https://music.163.com/api/nuser/account/get",
-            headers=headers,
-            cookies=cookies,
-            timeout=15,
-        )
-
-        logger.info(f"网易云账号接口状态码: {response.status_code}")
-
-        try:
-            data = response.json()
-        except json.JSONDecodeError:
-            text_preview = response.text[:300]
-            logger.error(f"网易云返回内容不是 JSON: {text_preview}")
-            return False, f"网易云返回内容不是 JSON，HTTP 状态码: {response.status_code}"
-
-        logger.info(f"网易云账号接口返回 code: {data.get('code')}")
-
-        if data.get("code") == 200 and data.get("account"):
-            account = data.get("account") or {}
-            user_id = account.get("id") or account.get("userId")
-            logger.info(f"✅ Cookie 仍然有效，账号 ID: {user_id}")
-            return True, "Cookie 仍然有效"
-
-        logger.error(f"Cookie 已失效或未登录: {data}")
-        return False, f"Cookie 已失效或未登录: {data}"
-
-    except requests.exceptions.RequestException as e:
-        logger.error(f"请求网易云接口失败: {str(e)}")
-        return False, f"请求网易云接口失败: {str(e)}"
-
-    except Exception as e:
-        logger.error(f"Cookie 校验异常: {str(e)}")
-        return False, f"Cookie 校验异常: {str(e)}"
+def valid_cookie(music_u, csrf):
+    if not music_u or not csrf:
+        return False
+    response = requests.get(
+        "https://music.163.com/api/nuser/account/get",
+        headers={
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0.0.0 Safari/537.36",
+            "Referer": "https://music.163.com/",
+        },
+        cookies={"MUSIC_U": music_u, "__csrf": csrf},
+        timeout=20,
+    )
+    response.raise_for_status()
+    data = response.json()
+    return data.get("code") == 200 and bool(data.get("account"))
 
 
 def main():
-    logger = Logger()
-
+    logger = Logger(logging.INFO)
+    notifier = NotificationService(NotificationConfig(), logger)
     try:
-        config = Config()
-        notifier = NotificationService(config, logger)
+        phone = os.getenv("NETEASE_PHONE")
+        password = os.getenv("NETEASE_PASSWORD")
+        md5_password = os.getenv("NETEASE_MD5_PASSWORD")
+        missing = []
+        if not phone:
+            missing.append("NETEASE_PHONE")
+        if not (password or md5_password):
+            missing.append("NETEASE_PASSWORD or NETEASE_MD5_PASSWORD")
+        if not os.getenv("GH_TOKEN"):
+            missing.append("GH_TOKEN")
+        if not os.getenv("GH_REPO"):
+            missing.append("GH_REPO")
+        if missing:
+            raise RuntimeError("Missing configuration: " + ", ".join(missing))
 
-        logger.info("开始检查网易云 Cookie 状态")
+        github = GitHubService(logger)
+        if not github.get_public_key():
+            raise RuntimeError("GitHub Secrets public key unavailable; check GH_TOKEN permissions")
 
-        music_u = get_value(config, "MUSIC_U", "music_u")
-        csrf = get_value(config, "CSRF", "csrf")
-
-        valid, message = check_netease_cookie_valid(logger, music_u, csrf)
-
-        if valid:
-            logger.info("✅ Cookie 检查通过，无需通知")
-            sys.exit(0)
-
-        logger.error("❌ Cookie 检查失败，准备发送通知")
-
-        notifier.send_notification(
-            "网易云音乐合伙人 Cookie 已失效",
-            (
-                "当前 MUSIC_U 或 CSRF 已失效。\n\n"
-                f"失败原因: {message}\n\n"
-                "请在本地浏览器重新登录网易云音乐，然后复制新的 Cookie 值，"
-                "更新 GitHub Secrets 中的 MUSIC_U 和 CSRF。\n\n"
-                "注意: CSRF 对应浏览器 Cookie 里的 __csrf。"
-            )
+        success, cookies = AuthService(logger).login(
+            phone=phone,
+            password=password if not md5_password else None,
+            md5_password=md5_password,
         )
+        if not success or not cookies:
+            raise RuntimeError("NetEase login failed; check credentials or interactive verification")
 
-        sys.exit(1)
+        music_u = cookies.get("Cookie_MUSIC_U")
+        csrf = cookies.get("Cookie___csrf")
+        if not valid_cookie(music_u, csrf):
+            raise RuntimeError("New Cookie failed account validation; existing Secrets preserved")
 
-    except Exception as e:
-        error_message = f"Cookie 检查程序异常: {str(e)}"
-        logger.error(error_message)
+        if os.getenv("GITHUB_ACTIONS") == "true":
+            print("::add-mask::" + music_u, flush=True)
+            print("::add-mask::" + csrf, flush=True)
 
-        try:
-            config = Config()
-            notifier = NotificationService(config, logger)
-            notifier.send_notification(
-                "网易云音乐合伙人 Cookie 检查异常",
-                error_message
-            )
-        except Exception as notify_error:
-            logger.error(f"发送异常通知时出错: {str(notify_error)}")
+        # Two independent API writes: do not report success unless both succeed.
+        if not github.update_cookies({"MUSIC_U": music_u, "CSRF": csrf}):
+            raise RuntimeError("GitHub Secrets update incomplete; verify both Secrets")
 
-        sys.exit(1)
+        logger.info("Cookie refresh successful; both GitHub Secrets updated")
+        notifier.send_notification("网易云音乐 Cookie 更新成功", "新 Cookie 已通过验证，MUSIC_U 和 CSRF 已更新。")
+        return 0
+    except Exception as exc:
+        message = str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__
+        logger.error("Cookie refresh failed: " + message)
+        notifier.send_notification("网易云音乐 Cookie 更新失败", message)
+        return 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
