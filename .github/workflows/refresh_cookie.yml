@@ -1,10 +1,14 @@
-name: Check Cookie
+name: Refresh Cookie
 
 on:
   schedule:
-    # Weekly trigger; schedule_gate limits actual checks to every three weeks.
+    # Weekly trigger; schedule_gate limits actual refreshes to every three weeks.
     - cron: '17 14 * * 0'
   workflow_dispatch:
+
+concurrency:
+  group: cookie-refresh
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -42,49 +46,20 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
-          python-version: '3.x'
+          python-version: '3.11'
 
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Check required secrets
+      - name: Refresh Cookie and update repository Secrets
         env:
-          MUSIC_U: ${{ secrets.MUSIC_U }}
-          CSRF: ${{ secrets.CSRF }}
-          NOTIFY_EMAIL: ${{ secrets.NOTIFY_EMAIL }}
-          EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
-          SMTP_SERVER: ${{ secrets.SMTP_SERVER }}
-          SMTP_PORT: ${{ secrets.SMTP_PORT }}
-        run: |
-          missing=0
-
-          check_secret() {
-            if [ -z "${!1}" ]; then
-              echo "::error::$1 is empty or not configured"
-              missing=1
-            else
-              echo "$1 is configured"
-            fi
-          }
-
-          check_secret MUSIC_U
-          check_secret CSRF
-          check_secret NOTIFY_EMAIL
-          check_secret EMAIL_PASSWORD
-          check_secret SMTP_SERVER
-          check_secret SMTP_PORT
-
-          if [ "$missing" -ne 0 ]; then
-            exit 1
-          fi
-
-      - name: Check cookie status
-        env:
-          CHECK_COOKIE_ONLY: "1"
-          MUSIC_U: ${{ secrets.MUSIC_U }}
-          CSRF: ${{ secrets.CSRF }}
+          NETEASE_PHONE: ${{ secrets.NETEASE_PHONE }}
+          NETEASE_PASSWORD: ${{ secrets.NETEASE_PASSWORD }}
+          NETEASE_MD5_PASSWORD: ${{ secrets.NETEASE_MD5_PASSWORD }}
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           NOTIFY_EMAIL: ${{ secrets.NOTIFY_EMAIL }}
           EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
           SMTP_SERVER: ${{ secrets.SMTP_SERVER }}
