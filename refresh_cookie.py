@@ -55,13 +55,14 @@ def main():
         if not github.get_public_key():
             raise RuntimeError("GitHub Secrets public key unavailable; check GH_TOKEN permissions")
 
-        success, cookies = AuthService(logger).login(
+        auth = AuthService(logger)
+        success, cookies = auth.login(
             phone=phone,
-            password=password if not md5_password else None,
+            password=password,
             md5_password=md5_password,
         )
         if not success or not cookies:
-            raise RuntimeError("NetEase login failed; check credentials or interactive verification")
+            raise RuntimeError("NetEase login failed: " + (auth.last_error or "Unknown login failure"))
 
         music_u = cookies.get("Cookie_MUSIC_U")
         csrf = cookies.get("Cookie___csrf")
