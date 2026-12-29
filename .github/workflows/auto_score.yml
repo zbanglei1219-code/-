@@ -18,7 +18,7 @@ jobs:
       SMTP_PORT: ${{ secrets.SMTP_PORT }}
       WAIT_TIME_MIN: ${{ secrets.WAIT_TIME_MIN }}
       WAIT_TIME_MAX: ${{ secrets.WAIT_TIME_MAX }}
-      FULL_EXTRA_TASKS: ${{ secrets.FULL_EXTRA_TASKS }}
+      FULL_EXTRA_TASKS: "true"
       SCORE: ${{ secrets.SCORE }}
 
     steps:
